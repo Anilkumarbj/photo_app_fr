@@ -150,10 +150,13 @@ app.get('/photos', authMiddleware, (req, res) => {
     fs.readdir(uploadPath, (err, files) => {
         if (err) return res.status(500).send("Error");
 
-        const images = files.map(file => ({
-            name: file,
-            url: `http://${HOST}:3000/images/${file}`
-        }));
+        const images = files
+                    .filter(file => /\.(jpg|jpeg|png|gif|mp4|mov|avi|mkv)$/i.test(file)) // ✅ allow videos
+                    .map(file => ({
+                        name: file,
+                        url: `http://${HOST}:3000/images/${file}`,
+                        type: file.match(/\.(mp4|mov|avi|mkv)$/i) ? "video" : "image" // ✅ NEW
+                    }));
 
         res.json(images);
     });
@@ -161,6 +164,17 @@ app.get('/photos', authMiddleware, (req, res) => {
 
 // 🖼️ Serve Images
 app.use('/images', express.static(uploadPath));
+
+// ✅ ADD HERE 👇
+app.get('/download/:filename', (req, res) => {
+    const filePath = path.join(uploadPath, req.params.filename);
+
+    if (!fs.existsSync(filePath)) {
+        return res.status(404).send("File not found");
+    }
+
+    res.download(filePath);
+});
 
 // 🚀 Start Server
 const PORT = 3000;

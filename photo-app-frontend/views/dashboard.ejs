@@ -8,7 +8,8 @@
 
 <h1>📸 My Photos</h1>
 
-<input type="file" id="fileInput" multiple />
+<input type="file" id="fileInput" multiple accept="image/*,video/*" />
+
 <button onclick="uploadPhoto()">Upload</button>
 
 <script>
@@ -39,9 +40,40 @@ async function uploadPhoto() {
 }
 </script>
 
+<script>
+function downloadFile(filename) {
+    const HOST = window.location.hostname;
+    const url = `http://${HOST}:3000/download/${filename}`;
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = "_blank"; // mobile fix
+    link.click();
+}
+</script>
+
 <div class="gallery">
     <% photos.forEach(photo => { %>
-        <img src="<%= photo.url %>" />
+
+        <div class="item">
+
+            <% if (photo.type === "video") { %>
+                <video controls width="250">
+                    <source src="<%= photo.url %>">
+                </video>
+            <% } else { %>
+                <img src="<%= photo.url %>" width="250"/>
+            <% } %>
+
+            <br>
+
+            <!-- DOWNLOAD BUTTON -->
+            <button onclick="downloadFile('<%= photo.name %>')">
+                ⬇️ Download
+            </button>
+
+        </div>
+
     <% }) %>
 </div>
 
