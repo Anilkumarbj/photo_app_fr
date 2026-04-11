@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Dashboard</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<h1>📸 My Photos</h1>
+
+<input type="file" id="fileInput" multiple />
+<button onclick="uploadPhoto()">Upload</button>
+
+<script>
+async function uploadPhoto() {
+    const files = document.getElementById("fileInput").files;
+
+    if (files.length === 0) {
+        alert("Select at least one file");
+        return;
+    }
+
+    const formData = new FormData();
+
+    for (let i = 0; i < files.length; i++) {
+        formData.append("images", files[i]);
+    }
+
+    // ✅ CALL FRONTEND (NOT BACKEND)
+    const response = await fetch("/upload", {
+        method: "POST",
+        body: formData
+    });
+
+    const result = await response.text();
+    alert("Upload successful");
+
+    location.reload();
+}
+</script>
+
+<div class="gallery">
+    <% photos.forEach(photo => { %>
+        <img src="<%= photo.url %>" />
+    <% }) %>
+</div>
+
+</body>
+</html>
