@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Dashboard</title>
+    <link rel="stylesheet" href="/styles.css">
+    <style>
+        .controls {
+            margin-bottom: 20px;
+        }
+
+        .gallery {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+        }
+
+        .item {
+            border: 1px solid #ccc;
+            padding: 10px;
+            border-radius: 10px;
+        }
+    </style>
+</head>
+<body>
+
+<h1>📸 My Media Dashboard</h1>
+
+<div id="foldersData" style="display:none;">
+    <%= JSON.stringify(folders || {}) %>
+</div>
+
+<div class="controls">
+
+    <!-- 📱 PHONE SELECT -->
+    <label>Select Phone:</label>
+    <select id="phoneSelect" onchange="updateDateOptions()">
+        <% phones.forEach(p => { %>
+            <option value="<%= p %>"><%= p %></option>
+        <% }) %>
+    </select>
+
+    <!-- 📅 DATE SELECT -->
+    <label>Select Date:</label>
+    <select id="dateSelect" onchange="filterGallery()">
+        <option value="all">All Dates</option>
+    </select>
+
+    <br><br>
+
+    <!-- 📂 FILE INPUT -->
+    <input type="file" id="fileInput" multiple accept="image/*,video/*" />
+
+    <button onclick="uploadPhoto()">⬆️ Upload</button>
+
+</div>
+
+<hr>
+
+<!-- 🖼️ GALLERY -->
+<div class="gallery" id="gallery">
+
+    <% photos.forEach(photo => { %>
+
+        <div class="item" 
+             data-phone="<%= photo.phone %>" 
+             data-date="<%= photo.date %>">
+
+            <% if (photo.type === "video") { %>
+                <video controls width="250">
+                    <source src="<%= photo.url %>">
+                </video>
+            <% } else { %>
+                <img src="<%= photo.url %>" width="250"/>
+            <% } %>
+
+            <br><br>
+
+            <!-- DOWNLOAD -->
+            <button onclick="downloadFile('<%= photo.name %>')">
+                ⬇️ Download
+            </button>
+
+            <p><small><%= photo.phone %> | <%= photo.date %></small></p>
+
+        </div>
+
+    <% }) %>
+
+</div>
+
+<!-- ================== SCRIPTS ================== -->
+
+<script>
+const folders = JSON.parse(
+    document.getElementById("foldersData").textContent
+);
+
+console.log("Folders:", folders);
+
+// 📅 Populate date dropdown based on phone
+function updateDateOptions() {
+    const phone = document.getElementById("phoneSelect").value;
+    formData.append("phone", phone); // ✅ THIS MUST EXIST
+    
+    const dateSelect = document.getElementById("dateSelect");
+
+    dateSelect.innerHTML = '<option value="all">All Dates</option>';
+
+    if (folders[phone]) {
+        folders[phone].forEach(date => {
+            const opt = document.createElement("option");
+            opt.value = date;
+            opt.textContent = date;
+            dateSelect.appendChild(opt);
+        });
+    }
+
+    filterGallery();
+}
+
+// 🔍 Filter gallery
+function filterGallery() {
+    const phone = document.getElementById("phoneSelect").value;
+    const date = document.getElementById("dateSelect").value;
+
+    const items = document.querySelectorAll(".item");
+
+    items.forEach(item => {
+        const itemPhone = item.dataset.phone;
+        const itemDate = item.dataset.date;
+
+        if (
+            itemPhone === phone &&
+            (date === "all" || itemDate === date)
+        ) {
+            item.style.display = "block";
+        } else {
+            item.style.display = "none";
+        }
+    });
+}
+
+// ⬆️ Upload files
+async function uploadPhoto() {
+
+    const files = document.getElementById("fileInput").files;
+    if (files.length === 0) {
+        alert("Select files");
+        return;
+    }
+
+    const phone = document.getElementById("phoneSelect").value;
+
+    const formData = new FormData();
+    formData.append("phone", phone);
+
+    for (let file of files) {
+        formData.append("images", file);
+    }
+
+    const response = await fetch("/upload", {
+        method: "POST",
+        body: formData
+    });
+
+    const result = await response.json();
+    alert(result.message);
+
+    location.reload();
+}
+
+// ⬇️ Download file
+function downloadFile(filename) {
+    const HOST = window.location.hostname;
+    const url = `http://${HOST}:3000/download/${filename}`;
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.target = "_blank"; // important for mobile
+    link.click();
+}
+
+// 🚀 Initial load
+updateDateOptions();
+</script>
+
+</body>
+</html>

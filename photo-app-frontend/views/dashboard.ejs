@@ -2,80 +2,175 @@
 <html>
 <head>
     <title>Dashboard</title>
-    <link rel="stylesheet" href="/styles.css">
+    <style>
+        body { font-family: Arial; padding: 20px; }
+
+        .gallery img, .gallery video {
+            margin: 10px;
+            border: 1px solid #ccc;
+            padding: 5px;
+            width: 200px;
+        }
+
+        .item {
+            display: inline-block;
+            text-align: center;
+        }
+    </style>
 </head>
 <body>
 
-<h1>📸 My Photos</h1>
+<h2>📸 Photo & Video Manager</h2>
 
-<input type="file" id="fileInput" multiple accept="image/*,video/*" />
+<!-- 📱 DEVICE SELECTION -->
+<label>Select Device:</label>
+<select id="phone">
+    <% phones.forEach(p => { %>
+        <option value="<%= p %>"><%= p %></option>
+    <% }) %>
+</select>
 
-<button onclick="uploadPhoto()">Upload</button>
+<br><br>
+
+<!-- 📂 FILE UPLOAD -->
+<input type="file" id="files" multiple accept="image/*,video/*"/>
+<button onclick="upload()">Upload</button>
+
+<br><br>
+
+<!-- 📁 FOLDER SELECT -->
+<label>Select Folder (Date):</label>
+<select id="folder">
+    <option value="">Select Folder</option>
+</select>
+
+<button onclick="loadPhotos()">View</button>
+
+<hr>
+
+<!-- 🖼️ GALLERY -->
+<div id="gallery" class="gallery"></div>
 
 <script>
-async function uploadPhoto() {
-    const files = document.getElementById("fileInput").files;
+/* ✅ SAFE DATA FROM BACKEND */
+const folders = JSON.parse('<%- JSON.stringify(folders || {}) %>');
+const photos = JSON.parse('<%- JSON.stringify(typeof photos !== "undefined" ? photos : []) %>');
+
+/* 🔄 Load folders based on selected phone */
+function loadFolders() {
+    const phone = document.getElementById("phone").value;
+    const folderList = folders[phone] || [];
+
+    let html = '<option value="">Select Folder</option>';
+    folderList.forEach(f => {
+        html += `<option value="${f}">${f}</option>`;
+    });
+
+    document.getElementById("folder").innerHTML = html;
+}
+
+/* 📷 Load photos */
+function loadPhotos() {
+    const phone = document.getElementById("phone").value;
+    const folder = document.getElementById("folder").value;
+
+    console.log("Selected phone:", phone);
+    console.log("Selected folder:", folder);
+    console.log("All photos:", photos);
+
+    const gallery = document.getElementById("gallery");
+    gallery.innerHTML = "";
+
+    const filtered = photos.filter(p => {
+        console.log("Checking:", p);
+        return p.phone === phone && p.folder === folder;
+    });
+
+    console.log("Filtered result:", filtered);
+
+    if (filtered.length === 0) {
+        gallery.innerHTML = "<p>No photos/videos found</p>";
+        return;
+    }
+
+    filtered.forEach(photo => {
+        const div = document.createElement("div");
+        div.className = "item";
+
+        if (photo.type === "video") {
+            div.innerHTML = `
+                <video controls>
+                    <source src="${photo.url}">
+                </video>
+                <br>
+                <button onclick="downloadFile('${photo.name}')">⬇️ Download</button>
+            `;
+        } else {
+            div.innerHTML = `
+                <img src="${photo.url}" />
+                <br>
+                <button onclick="downloadFile('${photo.name}')">⬇️ Download</button>
+            `;
+        }
+
+        gallery.appendChild(div);
+    });
+}
+
+/* 📤 UPLOAD */
+async function upload() {
+    const files = document.getElementById("files").files;
+    const phone = document.getElementById("phone").value;
+
+    if (!phone) {
+        alert("Select device");
+        return;
+    }
 
     if (files.length === 0) {
-        alert("Select at least one file");
+        alert("Select files");
         return;
     }
 
     const formData = new FormData();
+    formData.append("phone", phone); // ✅ IMPORTANT
 
     for (let i = 0; i < files.length; i++) {
         formData.append("images", files[i]);
     }
 
-    // ✅ CALL FRONTEND (NOT BACKEND)
-    const response = await fetch("/upload", {
-        method: "POST",
-        body: formData
-    });
+    try {
+        const res = await fetch("/upload", {
+            method: "POST",
+            body: formData
+        });
 
-    const result = await response.text();
-    alert("Upload successful");
+        const text = await res.text(); // backend may send text
+        alert("Upload completed");
 
-    location.reload();
+        location.reload();
+
+    } catch (err) {
+        alert("Upload failed");
+        console.error(err);
+    }
 }
-</script>
 
-<script>
+/* ⬇️ DOWNLOAD */
 function downloadFile(filename) {
     const HOST = window.location.hostname;
     const url = `http://${HOST}:3000/download/${filename}`;
 
     const link = document.createElement('a');
     link.href = url;
-    link.target = "_blank"; // mobile fix
+    link.target = "_blank";
     link.click();
 }
+
+/* INIT */
+document.getElementById("phone").addEventListener("change", loadFolders);
+loadFolders();
 </script>
-
-<div class="gallery">
-    <% photos.forEach(photo => { %>
-
-        <div class="item">
-
-            <% if (photo.type === "video") { %>
-                <video controls width="250">
-                    <source src="<%= photo.url %>">
-                </video>
-            <% } else { %>
-                <img src="<%= photo.url %>" width="250"/>
-            <% } %>
-
-            <br>
-
-            <!-- DOWNLOAD BUTTON -->
-            <button onclick="downloadFile('<%= photo.name %>')">
-                ⬇️ Download
-            </button>
-
-        </div>
-
-    <% }) %>
-</div>
 
 </body>
 </html>
