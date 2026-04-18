@@ -10,6 +10,11 @@ const os = require("os");
 
 require('dotenv').config();
 
+// 🚀 CACHE
+let photosCache = null;
+let cacheTime = 0;
+const CACHE_TTL = 60 * 1000; // 1 minute (adjust if needed)
+
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "10gb" }));
@@ -22,6 +27,8 @@ const uploadPath = "/Users/anilkumar/photo-storage";
 const tempPath = path.join(uploadPath, "temp");
 const indexFile = path.join(uploadPath, "fileIndex.json");
 const logFile = path.join(uploadPath, "upload.log");
+
+console.log("RUNNING FILE:", __filename);
 
 // ensure dirs
 [uploadPath, tempPath].forEach(p => {
@@ -38,12 +45,72 @@ if (!fs.existsSync(logFile)) {
     fs.writeFileSync(logFile, "=== LOG START ===\n");
 }
 
-// 📝 LOG FUNCTION (IMPORTANT)
+function scanPhotos() {
+    log("📸 Scanning filesystem...");
+
+    const HOST = getLocalIP();
+    let result = [];
+
+    const phones = fs.readdirSync(uploadPath);
+
+    phones.forEach(phone => {
+
+        if (phone.startsWith(".")) return;
+
+        const phonePath = path.join(uploadPath, phone);
+        if (!fs.statSync(phonePath).isDirectory()) return;
+
+        fs.readdirSync(phonePath).forEach(date => {
+
+            if (date.startsWith(".")) return;
+
+            const datePath = path.join(phonePath, date);
+            if (!fs.statSync(datePath).isDirectory()) return;
+
+            fs.readdirSync(datePath).forEach(sub => {
+
+                if (sub.startsWith(".")) return;
+
+                const subPath = path.join(datePath, sub);
+                if (!fs.statSync(subPath).isDirectory()) return;
+
+                fs.readdirSync(subPath).forEach(file => {
+
+                    if (file.startsWith(".")) return;
+
+                    const filePath = path.join(subPath, file);
+
+                    try {
+                        const stat = fs.statSync(filePath);
+                        if (!stat.isFile()) return;
+
+                        result.push({
+                            name: file,
+                            phone,
+                            folder: date,
+                            sub,
+                            size: stat.size,
+                            createdAt: stat.mtime,
+                            type: sub,
+                            url: `http://${HOST}:3000/media/${phone}/${date}/${sub}/${file}`
+                        });
+
+                    } catch (err) {
+                        log("❌ File read error: " + filePath);
+                    }
+                });
+            });
+        });
+    });
+
+    log(`✅ Scan complete: ${result.length} files`);
+    return result;
+}
+
+// 📝 LOG FUNCTION
 function log(message) {
     const msg = `[${new Date().toISOString()}] ${message}`;
-
     console.log(msg);
-
     try {
         fs.appendFileSync(logFile, msg + "\n");
     } catch (err) {
@@ -101,7 +168,19 @@ let users = [];
 
 function auth(req, res, next) {
     const token = req.headers.authorization?.split(" ")[1];
-    if (!token) return res.status(401).send("No token");
+    if (!token) {
+        console.log("❌ NO TOKEN RECEIVED");
+        return res.status(401).send("No token");
+    }
+
+    try {
+        req.user = jwt.verify(token, SECRET);
+        console.log("✅ TOKEN VALID:", req.user.username);
+        next();
+    } catch (err) {
+        console.log("❌ INVALID TOKEN:", err.message);
+        res.status(401).send("Invalid token");
+    }
 
     try {
         req.user = jwt.verify(token, SECRET);
@@ -117,7 +196,7 @@ app.post('/register', async (req, res) => {
     const { username, password } = req.body;
 
     if (users.find(u => u.username === username)) {
-        log(`Register failed: ${username} exists`);
+        log(`Register failed: ${username} already exists`);
         return res.send("User exists");
     }
 
@@ -133,13 +212,13 @@ app.post('/register', async (req, res) => {
 app.post('/login', async (req, res) => {
     const user = users.find(u => u.username === req.body.username);
     if (!user) {
-        log("Login failed: user not found");
+        log(`Login failed: user not found`);
         return res.send("User not found");
     }
 
     const ok = await bcrypt.compare(req.body.password, user.password);
     if (!ok) {
-        log("Login failed: wrong password");
+        log(`Login failed: wrong password`);
         return res.send("Wrong password");
     }
 
@@ -151,52 +230,37 @@ app.post('/login', async (req, res) => {
 
 app.post("/upload", auth, upload.array("images", 1000), async (req, res) => {
     try {
-        log("===== Upload Started =====");
+        log("===== UPLOAD START =====");
 
         let phone = req.body.phone;
         if (Array.isArray(phone)) phone = phone[0];
-
-        if (!phone) {
-            log("Phone missing");
-            return res.send("Phone required");
-        }
-
-        log(`Phone: ${phone}`);
-        log(`Files received: ${req.files.length}`);
+        if (!phone) return res.send("Phone required");
 
         let index = loadIndex();
         if (!index[phone]) index[phone] = {};
 
         let uploaded = 0;
         let skipped = 0;
+        let failed = 0;
 
         for (const file of req.files) {
-            try {
-                const raw = file.originalname || `file_${Date.now()}`;
 
-                // 🔥 CLEAN NAME
-                let clean = raw
+            try {
+                const original = file.originalname || `file_${Date.now()}`;
+
+                const clean = original
                     .replace(/\s+/g, "_")
                     .replace(/[^a-zA-Z0-9._-]/g, "");
-
-                const ext = path.extname(clean);
-                let base = path.basename(clean, ext);
-
-                if (base.length > 100) {
-                    base = base.substring(0, 100);
-                }
-
-                clean = base + ext;
 
                 log(`Processing: ${clean}`);
 
                 const hash = getPartialHash(file.path);
 
-                // ✅ PER DEVICE CHECK
+                // DUPLICATE
                 if (index[phone][hash]) {
                     skipped++;
                     fs.unlinkSync(file.path);
-                    log(`Skipped duplicate: ${clean}`);
+                    log(`SKIPPED (duplicate): ${clean}`);
                     continue;
                 }
 
@@ -210,15 +274,7 @@ app.post("/upload", auth, upload.array("images", 1000), async (req, res) => {
                 const dir = path.join(uploadPath, phone, date, sub);
                 fs.mkdirSync(dir, { recursive: true });
 
-                let finalPath = path.join(dir, clean);
-
-                let i = 1;
-                while (fs.existsSync(finalPath)) {
-                    finalPath = path.join(dir, `${base}_${i}${ext}`);
-                    i++;
-                }
-
-                log(`Saving to: ${finalPath}`);
+                const finalPath = path.join(dir, clean);
 
                 await new Promise((resv, rej) => {
                     fs.createReadStream(file.path)
@@ -228,22 +284,62 @@ app.post("/upload", auth, upload.array("images", 1000), async (req, res) => {
                 });
 
                 index[phone][hash] = finalPath;
-
                 uploaded++;
+
                 fs.unlinkSync(file.path);
 
-                log(`Uploaded: ${clean}`);
+                log(`UPLOADED: ${clean}`);
 
             } catch (err) {
-                log(`ERROR file: ${file.originalname} | ${err.message}`);
+                failed++;
+                log(`FAILED: ${file.originalname} | ${err.message}`);
+
+                try { fs.unlinkSync(file.path); } catch {}
             }
         }
 
         saveIndex(index);
 
-        log(`Upload complete → Uploaded=${uploaded}, Skipped=${skipped}`);
+        // 🔄 Update cache after upload
+        if (photosCache) {
+            log("🔄 Updating cache after upload");
 
-        res.json({ uploaded, skipped });
+            req.files.forEach(file => {
+                try {
+                    const clean = file.originalname.replace(/\s+/g, "_");
+                    const date = new Date().toISOString().split("T")[0];
+
+                    let sub = "others";
+                    if (file.mimetype.startsWith("image")) sub = "images";
+                    else if (file.mimetype.startsWith("video")) sub = "videos";
+                    else if (file.mimetype.startsWith("audio")) sub = "audio";
+
+                    photosCache.push({
+                        name: clean,
+                        phone,
+                        folder: date,
+                        sub,
+                        size: file.size || 0,
+                        createdAt: new Date(),
+                        type: sub,
+                        url: `http://${getLocalIP()}:3000/media/${phone}/${date}/${sub}/${clean}`
+                    });
+
+                } catch (err) {
+                    log("⚠ Cache update failed");
+                }
+            });
+
+            cacheTime = Date.now();
+        }
+
+        log(`===== UPLOAD SUMMARY =====`);
+        log(`Uploaded: ${uploaded}`);
+        log(`Skipped (duplicate): ${skipped}`);
+        log(`Failed: ${failed}`);
+        log(`==========================`);
+
+        res.json({ uploaded, skipped, failed });
 
     } catch (err) {
         log(`FATAL ERROR: ${err.message}`);
@@ -251,40 +347,108 @@ app.post("/upload", auth, upload.array("images", 1000), async (req, res) => {
     }
 });
 
-// ================= PHOTOS =================
+// ================= MEDIA =================
+
+app.get("/media/:phone/:folder/:sub/:file", (req, res) => {
+
+    const filePath = path.join(uploadPath,
+        req.params.phone,
+        req.params.folder,
+        req.params.sub,
+        req.params.file
+    );
+
+    if (!fs.existsSync(filePath)) {
+        log(`MEDIA NOT FOUND: ${filePath}`);
+        return res.status(404).send("Not found");
+    }
+
+    const stat = fs.statSync(filePath);
+    const fileSize = stat.size;
+    const range = req.headers.range;
+
+    const ext = path.extname(filePath).toLowerCase();
+
+    let contentType = "application/octet-stream";
+    if (ext === ".mp4") contentType = "video/mp4";
+    else if (ext === ".mov") contentType = "video/quicktime";
+    else if (ext === ".jpg" || ext === ".jpeg") contentType = "image/jpeg";
+    else if (ext === ".png") contentType = "image/png";
+
+    if (range) {
+        const parts = range.replace(/bytes=/, "").split("-");
+        const start = parseInt(parts[0]);
+        const end = parts[1] ? parseInt(parts[1]) : fileSize - 1;
+
+        res.writeHead(206, {
+            "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+            "Accept-Ranges": "bytes",
+            "Content-Length": end - start + 1,
+            "Content-Type": contentType
+        });
+
+        fs.createReadStream(filePath, { start, end }).pipe(res);
+    } else {
+        res.writeHead(200, {
+            "Content-Length": fileSize,
+            "Content-Type": contentType
+        });
+
+        fs.createReadStream(filePath).pipe(res);
+    }
+});
+
+// ================= PHOTOS API (REQUIRED) =================
 
 app.get('/photos', auth, (req, res) => {
     try {
-        log("Fetching photos...");
+        log("📸 Fetching photos...");
+
+        const now = Date.now();
+
+        // ✅ 1. RETURN CACHE if valid
+        if (photosCache && (now - cacheTime < CACHE_TTL)) {
+            log("⚡ Serving photos from cache");
+            return res.json(photosCache);
+        }
+
+        log("🔄 Cache miss → scanning filesystem");
 
         const HOST = getLocalIP();
         let result = [];
 
-        fs.readdirSync(uploadPath).forEach(phone => {
+        const phones = fs.readdirSync(uploadPath);
 
-            if (phone === "temp") return; // ✅ FIX
+        phones.forEach(phone => {
+
+            if (phone.startsWith(".")) return;
 
             const phonePath = path.join(uploadPath, phone);
-
             if (!fs.statSync(phonePath).isDirectory()) return;
 
-            log(`Scanning device: ${phone}`);
-
             fs.readdirSync(phonePath).forEach(date => {
-                const dPath = path.join(phonePath, date);
 
-                if (!fs.statSync(dPath).isDirectory()) return;
+                if (date.startsWith(".")) return;
 
-                fs.readdirSync(dPath).forEach(sub => {
-                    const sPath = path.join(dPath, sub);
+                const datePath = path.join(phonePath, date);
+                if (!fs.statSync(datePath).isDirectory()) return;
 
-                    if (!fs.statSync(sPath).isDirectory()) return;
+                fs.readdirSync(datePath).forEach(sub => {
 
-                    fs.readdirSync(sPath).forEach(file => {
-                        const fPath = path.join(sPath, file);
+                    if (sub.startsWith(".")) return;
+
+                    const subPath = path.join(datePath, sub);
+                    if (!fs.statSync(subPath).isDirectory()) return;
+
+                    fs.readdirSync(subPath).forEach(file => {
+
+                        if (file.startsWith(".")) return;
+
+                        const filePath = path.join(subPath, file);
 
                         try {
-                            const stat = fs.statSync(fPath);
+                            const stat = fs.statSync(filePath);
+                            if (!stat.isFile()) return;
 
                             result.push({
                                 name: file,
@@ -294,35 +458,37 @@ app.get('/photos', auth, (req, res) => {
                                 size: stat.size,
                                 createdAt: stat.mtime,
                                 type: sub,
-                                url: `http://${HOST}:3000/images/${phone}/${date}/${sub}/${file}`
+                                url: `http://${HOST}:3000/media/${phone}/${date}/${sub}/${file}`
                             });
 
                         } catch (err) {
-                            log(`File read error: ${fPath}`);
+                            log("❌ File read error: " + filePath);
                         }
                     });
                 });
             });
         });
 
-        log(`Photos returned: ${result.length}`);
-
+        log(`✅ Photos returned: ${result.length}`);
+        // ✅ 2. SAVE TO CACHE
+        photosCache = result;
+        cacheTime = now;
         res.json(result);
 
     } catch (err) {
-        log(`PHOTOS ERROR: ${err.message}`);
+        log("❌ PHOTOS ERROR: " + err.message);
         res.json([]);
     }
 });
 
-// ================= STATIC =================
-
-app.use('/images', express.static(uploadPath));
+app.get('/refresh-cache', (req, res) => {
+    photosCache = null;
+    res.send("Cache cleared");
+});
 
 // ================= START =================
 
 const HOST = getLocalIP();
 app.listen(3000, () => {
     log(`Backend running at http://${HOST}:3000`);
-    log(`Log file: ${logFile}`);
 });

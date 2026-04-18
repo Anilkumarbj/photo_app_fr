@@ -2,8 +2,12 @@
 <html>
 <head>
     <title>Dashboard</title>
+
     <style>
-        body { font-family: Arial; padding: 20px; }
+        body {
+            font-family: Arial;
+            padding: 20px;
+        }
 
         .gallery img, .gallery video {
             margin: 10px;
@@ -15,26 +19,38 @@
         .item {
             display: inline-block;
             text-align: center;
+            width: 220px;
+            vertical-align: top;
+        }
+
+        .meta {
+            font-size: 12px;
+            color: #555;
         }
     </style>
 </head>
+
 <body>
 
 <h2>📸 Photo & Video Manager</h2>
 
+<!-- DEVICE -->
 <label>Device:</label>
 <select id="phone"></select>
 
 <br><br>
 
-<input type="file" id="files" multiple accept="image/*,video/*"/>
+<!-- UPLOAD -->
+<input type="file" id="files" multiple accept="image/*,video/*,audio/*"/>
 <button onclick="upload()">Upload</button>
 
 <br><br>
 
+<!-- FOLDER -->
 <label>Folder:</label>
 <select id="folder"></select>
 
+<!-- SORT -->
 <form method="GET" action="/dashboard">
     <label>Sort:</label>
     <select name="sortBy" onchange="this.form.submit()">
@@ -48,22 +64,24 @@
 
 <hr>
 
+<!-- GALLERY -->
 <div id="gallery" class="gallery"></div>
 
 <script>
-// ✅ SAFE JSON
+
+// ✅ SAFE JSON FROM BACKEND
 const phones = JSON.parse('<%- JSON.stringify(phones || []) %>');
-//const phones = <%- JSON.stringify(phones || []) %>;
 const folders = JSON.parse('<%- JSON.stringify(folders || {}) %>');
 const photos = JSON.parse('<%- JSON.stringify(photos || []) %>');
 const sortBy = "<%= sortBy || 'datetime' %>";
-console.log("PHONES:", phones);
-console.log("folders:", folders);
-console.log("PHOTOS:", photos);
 
 const phoneSelect = document.getElementById("phone");
+const folderSelect = document.getElementById("folder");
+const gallery = document.getElementById("gallery");
 
-// INIT phones
+// ================= INIT =================
+
+// Load phones
 phones.forEach(p => {
     const opt = document.createElement("option");
     opt.value = p;
@@ -71,10 +89,23 @@ phones.forEach(p => {
     phoneSelect.appendChild(opt);
 });
 
+// Load folders when device changes
+phoneSelect.addEventListener("change", () => {
+    loadFolders();
+    loadPhotos(); // 🔥 auto load
+});
+
+// Load photos when folder changes
+folderSelect.addEventListener("change", loadPhotos);
+
+// Initial load
+loadFolders();
+
+
+// ================= FUNCTIONS =================
+
 function loadFolders() {
     const phone = phoneSelect.value;
-    console.log("PHONES:", phones);
-    const folderSelect = document.getElementById("folder");
 
     folderSelect.innerHTML = "";
 
@@ -86,24 +117,28 @@ function loadFolders() {
     });
 }
 
+
 function loadPhotos() {
     const phone = phoneSelect.value;
-    const folder = document.getElementById("folder").value;
-    console.log("Loading photos for", phone, folder);
-    const gallery = document.getElementById("gallery");
+    const folder = folderSelect.value;
+
     gallery.innerHTML = "";
+
+    if (!phone || !folder) return;
 
     let filtered = photos.filter(p =>
         p.phone === phone && p.folder === folder
     );
 
-    // SORT
+    // ✅ SORT (client-side safety)
     if (sortBy === "filename") {
         filtered.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
     } else if (sortBy === "size") {
         filtered.sort((a, b) => (a.size || 0) - (b.size || 0));
     } else {
-        filtered.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+        filtered.sort((a, b) =>
+            new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+        );
     }
 
     if (filtered.length === 0) {
@@ -112,25 +147,58 @@ function loadPhotos() {
     }
 
     filtered.forEach(p => {
+
         const div = document.createElement("div");
         div.className = "item";
 
         let media = "";
 
+        // 🎬 VIDEO FIX (important)
+        //if (p.type === "video") {
+
+        //    let videoType = "video/mp4";
+
+        //    if (p.name.toLowerCase().endsWith(".mov")) videoType = "video/quicktime";
+        //    if (p.name.toLowerCase().endsWith(".avi")) videoType = "video/x-msvideo";
+        //    if (p.name.toLowerCase().endsWith(".mkv")) videoType = "video/x-matroska";
+
+        //    media = `
+        //        <video controls preload="metadata" width="200">
+        //            <source src="${p.url}" type="${videoType}">
+        //        </video>
+        //    `;
+
+        //}
         if (p.type === "video") {
-            media = `<video controls><source src="${p.url}"></video>`;
-        } else if (p.type === "audio") {
-            media = `<audio controls><source src="${p.url}"></audio>`;
+
+            media = `
+                <video controls preload="metadata" width="200">
+                    <source src="${p.url}">
+                    Your browser does not support video
+                </video>
+            `;
+        }
+        else if (p.type === "audio") {
+
+            media = `
+                <audio controls>
+                    <source src="${p.url}">
+                </audio>
+            `;
+
         } else {
-            media = `<img src="${p.url}">`;
+
+            //media = `<img src="${p.url}" loading="lazy">`;
+            media = `<img src="${p.url}" loading="lazy" width="200">`;
         }
 
         div.innerHTML = `
             ${media}
-            <div>${p.name}</div>
-            <div>${(p.size/1024).toFixed(1)} KB</div>
+            <div><b>${p.name}</b></div>
+            <div class="meta">${(p.size / 1024).toFixed(1)} KB</div>
+
             <button onclick="downloadFile('${p.phone}','${p.folder}','${p.sub}','${p.name}')">
-                Download
+                ⬇ Download
             </button>
         `;
 
@@ -138,7 +206,9 @@ function loadPhotos() {
     });
 }
 
-// UPLOAD
+
+// ================= UPLOAD =================
+
 async function upload() {
     const files = document.getElementById("files").files;
     const phone = phoneSelect.value;
@@ -147,33 +217,38 @@ async function upload() {
     if (files.length === 0) return alert("Select files");
 
     const formData = new FormData();
-
-    // ✅ IMPORTANT
     formData.set("phone", phone);
 
     for (let i = 0; i < files.length; i++) {
         formData.append("images", files[i]);
     }
 
-    const res = await fetch("/upload", {
-        method: "POST",
-        body: formData
-    });
+    try {
+        const res = await fetch("/upload", {
+            method: "POST",
+            body: formData
+        });
 
-    const text = await res.text();
-    alert(text);
+        const text = await res.text();
+        alert(text);
 
-    location.reload();
+        location.reload();
+
+    } catch (err) {
+        alert("Upload failed");
+        console.error(err);
+    }
 }
+
+
+// ================= DOWNLOAD =================
 
 function downloadFile(phone, folder, sub, file) {
     const HOST = window.location.hostname;
+
     window.open(`http://${HOST}:3000/download/${phone}/${folder}/${sub}/${file}`);
 }
 
-// INIT
-phoneSelect.addEventListener("change", loadFolders);
-loadFolders();
 </script>
 
 </body>
