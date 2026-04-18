@@ -7,6 +7,18 @@ const os = require("os");
 
 const app = express();
 const upload = multer();
+const DEVICE_LIST = [
+    "anil-iphone",
+    "sunitha_android",
+    "sunitha_office_android",
+    "aditi_android",
+    "anil_macbook",
+    "sunitha_acer",
+    "aditi_dell",
+    "others_iphone",
+    "others_android",
+    "other_laptop"
+];
 
 function getLocalIP() {
     const interfaces = os.networkInterfaces();
@@ -60,52 +72,63 @@ app.post("/login", async (req, res) => {
 
 // DASHBOARD
 app.get("/dashboard", async (req, res) => {
+
+    const sortBy = req.query.sortBy || "datetime";
+
     if (!req.session.user) return res.redirect("/");
 
     try {
         const HOST = getLocalIP();
 
-        const phones = [
-            "anil-iphone",
-            "sunitha_android",
-            "sunitha_office_android",
-            "aditi_android",
-            "anil_macbook",
-            "sunitha_acer",
-            "aditi_dell",
-            "others_iphone",
-            "others_android",
-            "other_laptop"
-        ];
-
-        // ✅ get folders
-        const foldersResp = await axios.get(`http://${HOST}:3000/folders`, {
-            headers: { Authorization: `Bearer ${req.session.token}` }
-        });
-
-        const folders = foldersResp.data || {};
-
-        // ✅ get photos (IMPORTANT FIX)
+        // 📸 STEP 1: GET PHOTOS FIRST
         let photos = [];
+
         try {
             const photosResp = await axios.get(`http://${HOST}:3000/photos`, {
                 headers: { Authorization: `Bearer ${req.session.token}` }
             });
+
             photos = photosResp.data || [];
+
         } catch (err) {
-            console.log("Photos fetch failed, continuing...");
+            console.log("Photos fetch failed");
         }
 
-        // ✅ MUST PASS photos
+        // 📁 STEP 2: BUILD FOLDERS FROM PHOTOS
+        const folders = {};
+
+        photos.forEach(p => {
+            if (!folders[p.phone]) folders[p.phone] = new Set();
+            folders[p.phone].add(p.folder);
+        });
+
+        // convert Set → Array
+        Object.keys(folders).forEach(k => {
+            folders[k] = Array.from(folders[k]);
+        });
+
+        // 📱 STEP 3: PHONES FROM DATA
+        const phones = Object.keys(folders);
+
+        // 📊 SORT
+        if (sortBy === "filename") {
+            photos.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+        } else if (sortBy === "size") {
+            photos.sort((a, b) => (a.size || 0) - (b.size || 0));
+        } else {
+            photos.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+        }
+
         res.render("dashboard", {
-            phones,
+            phones: DEVICE_LIST,
             folders,
-            photos,   // 🔥 THIS FIXES YOUR ERROR
+            photos,
+            sortBy,
             token: req.session.token
         });
 
     } catch (err) {
-        console.error("ERROR:", err.response?.data || err.message);
+        console.error("ERROR:", err.message);
         res.send("Error loading dashboard");
     }
 });
@@ -115,8 +138,10 @@ app.post("/upload", upload.array("images"), async (req, res) => {
     try {
         const formData = new FormData();
 
-        const phone = req.body.phone; // ✅ IMPORTANT
+        const phone = req.body.phone;
+        if (!phone) return res.send("Phone missing");
 
+        // ✅ ONLY ONCE
         formData.append("phone", phone);
 
         req.files.forEach(file => {
@@ -129,14 +154,16 @@ app.post("/upload", upload.array("images"), async (req, res) => {
             headers: {
                 Authorization: `Bearer ${req.session.token}`,
                 ...formData.getHeaders()
-            }
+            },
+            maxContentLength: Infinity,
+            maxBodyLength: Infinity
         });
 
         res.send("Upload success");
 
     } catch (err) {
-        console.error(err.response?.data || err.message);
-        res.status(500).send("Upload failed");
+        console.error(err.message);
+        res.send("Upload failed");
     }
 });
 

@@ -22,153 +22,157 @@
 
 <h2>📸 Photo & Video Manager</h2>
 
-<!-- 📱 DEVICE SELECTION -->
-<label>Select Device:</label>
-<select id="phone">
-    <% phones.forEach(p => { %>
-        <option value="<%= p %>"><%= p %></option>
-    <% }) %>
-</select>
+<label>Device:</label>
+<select id="phone"></select>
 
 <br><br>
 
-<!-- 📂 FILE UPLOAD -->
 <input type="file" id="files" multiple accept="image/*,video/*"/>
 <button onclick="upload()">Upload</button>
 
 <br><br>
 
-<!-- 📁 FOLDER SELECT -->
-<label>Select Folder (Date):</label>
-<select id="folder">
-    <option value="">Select Folder</option>
-</select>
+<label>Folder:</label>
+<select id="folder"></select>
+
+<form method="GET" action="/dashboard">
+    <label>Sort:</label>
+    <select name="sortBy" onchange="this.form.submit()">
+        <option value="datetime" <%= sortBy === "datetime" ? "selected" : "" %>>Date</option>
+        <option value="size" <%= sortBy === "size" ? "selected" : "" %>>Size</option>
+        <option value="filename" <%= sortBy === "filename" ? "selected" : "" %>>Name</option>
+    </select>
+</form>
 
 <button onclick="loadPhotos()">View</button>
 
 <hr>
 
-<!-- 🖼️ GALLERY -->
 <div id="gallery" class="gallery"></div>
 
 <script>
-/* ✅ SAFE DATA FROM BACKEND */
+// ✅ SAFE JSON
+const phones = JSON.parse('<%- JSON.stringify(phones || []) %>');
+//const phones = <%- JSON.stringify(phones || []) %>;
 const folders = JSON.parse('<%- JSON.stringify(folders || {}) %>');
-const photos = JSON.parse('<%- JSON.stringify(typeof photos !== "undefined" ? photos : []) %>');
+const photos = JSON.parse('<%- JSON.stringify(photos || []) %>');
+const sortBy = "<%= sortBy || 'datetime' %>";
+console.log("PHONES:", phones);
+console.log("folders:", folders);
+console.log("PHOTOS:", photos);
 
-/* 🔄 Load folders based on selected phone */
+const phoneSelect = document.getElementById("phone");
+
+// INIT phones
+phones.forEach(p => {
+    const opt = document.createElement("option");
+    opt.value = p;
+    opt.text = p;
+    phoneSelect.appendChild(opt);
+});
+
 function loadFolders() {
-    const phone = document.getElementById("phone").value;
-    const folderList = folders[phone] || [];
+    const phone = phoneSelect.value;
+    console.log("PHONES:", phones);
+    const folderSelect = document.getElementById("folder");
 
-    let html = '<option value="">Select Folder</option>';
-    folderList.forEach(f => {
-        html += `<option value="${f}">${f}</option>`;
+    folderSelect.innerHTML = "";
+
+    (folders[phone] || []).forEach(f => {
+        const opt = document.createElement("option");
+        opt.value = f;
+        opt.text = f;
+        folderSelect.appendChild(opt);
     });
-
-    document.getElementById("folder").innerHTML = html;
 }
 
-/* 📷 Load photos */
 function loadPhotos() {
-    const phone = document.getElementById("phone").value;
+    const phone = phoneSelect.value;
     const folder = document.getElementById("folder").value;
-
-    console.log("Selected phone:", phone);
-    console.log("Selected folder:", folder);
-    console.log("All photos:", photos);
-
+    console.log("Loading photos for", phone, folder);
     const gallery = document.getElementById("gallery");
     gallery.innerHTML = "";
 
-    const filtered = photos.filter(p => {
-        console.log("Checking:", p);
-        return p.phone === phone && p.folder === folder;
-    });
+    let filtered = photos.filter(p =>
+        p.phone === phone && p.folder === folder
+    );
 
-    console.log("Filtered result:", filtered);
+    // SORT
+    if (sortBy === "filename") {
+        filtered.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    } else if (sortBy === "size") {
+        filtered.sort((a, b) => (a.size || 0) - (b.size || 0));
+    } else {
+        filtered.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    }
 
     if (filtered.length === 0) {
-        gallery.innerHTML = "<p>No photos/videos found</p>";
+        gallery.innerHTML = "<p>No files</p>";
         return;
     }
 
-    filtered.forEach(photo => {
+    filtered.forEach(p => {
         const div = document.createElement("div");
         div.className = "item";
 
-        if (photo.type === "video") {
-            div.innerHTML = `
-                <video controls>
-                    <source src="${photo.url}">
-                </video>
-                <br>
-                <button onclick="downloadFile('${photo.name}')">⬇️ Download</button>
-            `;
+        let media = "";
+
+        if (p.type === "video") {
+            media = `<video controls><source src="${p.url}"></video>`;
+        } else if (p.type === "audio") {
+            media = `<audio controls><source src="${p.url}"></audio>`;
         } else {
-            div.innerHTML = `
-                <img src="${photo.url}" />
-                <br>
-                <button onclick="downloadFile('${photo.name}')">⬇️ Download</button>
-            `;
+            media = `<img src="${p.url}">`;
         }
+
+        div.innerHTML = `
+            ${media}
+            <div>${p.name}</div>
+            <div>${(p.size/1024).toFixed(1)} KB</div>
+            <button onclick="downloadFile('${p.phone}','${p.folder}','${p.sub}','${p.name}')">
+                Download
+            </button>
+        `;
 
         gallery.appendChild(div);
     });
 }
 
-/* 📤 UPLOAD */
+// UPLOAD
 async function upload() {
     const files = document.getElementById("files").files;
-    const phone = document.getElementById("phone").value;
+    const phone = phoneSelect.value;
 
-    if (!phone) {
-        alert("Select device");
-        return;
-    }
-
-    if (files.length === 0) {
-        alert("Select files");
-        return;
-    }
+    if (!phone) return alert("Select device");
+    if (files.length === 0) return alert("Select files");
 
     const formData = new FormData();
-    formData.append("phone", phone); // ✅ IMPORTANT
+
+    // ✅ IMPORTANT
+    formData.set("phone", phone);
 
     for (let i = 0; i < files.length; i++) {
         formData.append("images", files[i]);
     }
 
-    try {
-        const res = await fetch("/upload", {
-            method: "POST",
-            body: formData
-        });
+    const res = await fetch("/upload", {
+        method: "POST",
+        body: formData
+    });
 
-        const text = await res.text(); // backend may send text
-        alert("Upload completed");
+    const text = await res.text();
+    alert(text);
 
-        location.reload();
-
-    } catch (err) {
-        alert("Upload failed");
-        console.error(err);
-    }
+    location.reload();
 }
 
-/* ⬇️ DOWNLOAD */
-function downloadFile(filename) {
+function downloadFile(phone, folder, sub, file) {
     const HOST = window.location.hostname;
-    const url = `http://${HOST}:3000/download/${filename}`;
-
-    const link = document.createElement('a');
-    link.href = url;
-    link.target = "_blank";
-    link.click();
+    window.open(`http://${HOST}:3000/download/${phone}/${folder}/${sub}/${file}`);
 }
 
-/* INIT */
-document.getElementById("phone").addEventListener("change", loadFolders);
+// INIT
+phoneSelect.addEventListener("change", loadFolders);
 loadFolders();
 </script>
 
